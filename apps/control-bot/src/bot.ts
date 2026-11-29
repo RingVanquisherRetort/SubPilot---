@@ -1777,19 +1777,20 @@ export function createControlBot(token: string): Bot {
   bot.command("start", (ctx) => openStart(ctx, String(ctx.match ?? "").trim()));
 
   bot.command("newproject", async (ctx) => {
+    try {
+    const user = await upsertTelegramUser(ctx);
+    const en = user.interfaceLocale === "en";
     const name = String(ctx.match ?? "").trim();
 
     if (name.length < 2 || name.length > 80) {
-      await ctx.reply("Укажите название проекта: /newproject Мой канал");
+      await ctx.reply(en ? "Specify a project name: /newproject My channel" : "Укажите название проекта: /newproject Мой канал");
       return;
     }
 
-    try {
-      const user = await upsertTelegramUser(ctx);
       const { workspace, role } = await getActiveWorkspace(user);
 
       if (!MANAGER_ROLES.includes(role as typeof MANAGER_ROLES[number])) {
-        await ctx.reply("У вас нет прав создавать проекты в этом пространстве.");
+        await ctx.reply(en ? "You do not have permission to create projects in this workspace." : "У вас нет прав создавать проекты в этом пространстве.");
         return;
       }
 
@@ -1810,6 +1811,7 @@ export function createControlBot(token: string): Bot {
       );
 
       await ctx.reply(
+        en ? `Project «${project.name}» was created in workspace «${workspace.name}».\n\nProject ID: ${project.id}\n\nTo connect a separate bot, use /connectbot and send the project ID.` :
         `Проект «${project.name}» создан в пространстве «${workspace.name}».\n\n` +
         `ID проекта: ${project.id}\n\n` +
         "Чтобы подключить отдельного бота, используйте /connectbot и отправьте ID проекта."
