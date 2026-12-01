@@ -271,32 +271,29 @@ async function processVerifiedEvent(input: {
   return prisma.$transaction(async (tx) => {
     const dedupeKey = createHash("sha256")
       .update(input.connectionId + ":" + input.event.providerEventId).digest("hex");
-    const record = await tx.platformPaymentWebhookEvent.upsert({
+    // Two unique indexes can both see a concurrent first delivery. Let PostgreSQL
+    // settle the insert before looking up and locking the canonical event row.
+    await tx.platformPaymentWebhookEvent.createMany({
+      data: {
+        providerConnectionId: input.connectionId,
+        providerEventId: input.event.providerEventId,
+        dedupeKey,
+        eventType: input.event.eventType,
+        payload: jsonValue(input.payload)
+      },
+      skipDuplicates: true
+    });
+    const record = await tx.platformPaymentWebhookEvent.update({
       where: {
         providerConnectionId_providerEventId: {
           providerConnectionId: input.connectionId,
           providerEventId: input.event.providerEventId
         }
       },
-      create: {
-        providerConnectionId: input.connectionId,
-        providerEventId: input.event.providerEventId,
-        dedupeKey,
-        eventType: input.event.eventType,
-        payload: jsonValue(input.payload),
-        attempts: 1
-      },
-      update: { attempts: { increment: 1 }, lastError: null },
-      select: { id: true }
+      data: { attempts: { increment: 1 }, lastError: null },
+      select: { id: true, processedAt: true }
     });
-    await tx.$queryRawUnsafe(
-      'SELECT "id" FROM "PlatformPaymentWebhookEvent" WHERE "id" = $1 FOR UPDATE',
-      record.id
-    );
-    const locked = await tx.platformPaymentWebhookEvent.findUniqueOrThrow({
-      where: { id: record.id }, select: { processedAt: true }
-    });
-    if (locked.processedAt) return "DUPLICATE";
+    if (record.processedAt) return "DUPLICATE";
 
     if (!input.event.paymentReference) {
       await setManualReview(tx, record.id, "PAYMENT_REFERENCE_MISSING");
