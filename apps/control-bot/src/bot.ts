@@ -173,8 +173,8 @@ function homeKeyboard(locale: string | null = null): InlineKeyboard {
     .row().text("🌐 Language / Язык", "ui:language");
 }
 
-function backHomeKeyboard(): InlineKeyboard {
-  return new InlineKeyboard().text("⬅️ В главное меню", "ui:home");
+function backHomeKeyboard(locale: string | null): InlineKeyboard {
+  return new InlineKeyboard().text(locale === "en" ? "⬅️ Main menu" : "⬅️ В главное меню", "ui:home");
 }
 
 
@@ -376,35 +376,38 @@ export function createControlBot(token: string): Bot {
 
   bot.callbackQuery("ui:billing", async (ctx) => {
     await ctx.answerCallbackQuery();
+    let en = false;
     try {
       const user = await upsertTelegramUser(ctx);
+      en = user.interfaceLocale === "en";
       const { workspace } = await getActiveWorkspace(user);
       const overview = await getWorkspaceBillingOverview(workspace.id);
       if (!overview) {
         await ctx.editMessageText(
-          "Рабочее пространство не найдено.",
-          { reply_markup: backHomeKeyboard() }
+          en ? "Workspace not found." : "Рабочее пространство не найдено.",
+          { reply_markup: backHomeKeyboard(user.interfaceLocale) }
         );
         return;
       }
       await ctx.editMessageText(
-        formatWorkspaceBillingOverview(overview),
+        formatWorkspaceBillingOverview(overview, en ? "en" : "ru"),
         {
           reply_markup: new InlineKeyboard()
-            .text("🔄 Обновить", "ui:billing")
+            .text(en ? "🔄 Refresh" : "🔄 Обновить", "ui:billing")
             .row()
-            .text("⬅️ В главное меню", "ui:home")
+            .text(en ? "⬅️ Main menu" : "⬅️ В главное меню", "ui:home")
         }
       );
     } catch (error) {
       console.error("Control bot workspace billing overview failed:", error);
-      await ctx.reply("Не удалось загрузить сведения о тарифе пространства.");
+      await ctx.reply(en ? "Could not load the workspace plan." : "Не удалось загрузить сведения о тарифе пространства.");
     }
   });
 
   bot.callbackQuery("ui:team", async (ctx) => {
     await ctx.answerCallbackQuery();
     const user = await upsertTelegramUser(ctx);
+    const en = user.interfaceLocale === "en";
     const { workspace, role } = await getActiveWorkspace(user);
     const members = await prisma.workspaceMember.findMany({
       where: { workspaceId: workspace.id },
@@ -414,16 +417,16 @@ export function createControlBot(token: string): Bot {
     });
     const lines = members.map((member, index) => {
       const name = [member.user.firstName, member.user.lastName].filter(Boolean).join(" ") ||
-        (member.user.username ? `@${member.user.username}` : "Пользователь");
+        (member.user.username ? `@${member.user.username}` : en ? "User" : "Пользователь");
       return `${index + 1}. ${name} · ${member.role.toLowerCase()}`;
     });
     const keyboard = new InlineKeyboard();
     if (role === "OWNER" || role === "ADMIN") {
-      keyboard.text("➕ Пригласить участника", "ui:invite").row();
+      keyboard.text(en ? "➕ Invite member" : "➕ Пригласить участника", "ui:invite").row();
     }
-    keyboard.text("⬅️ В главное меню", "ui:home");
+    keyboard.text(en ? "⬅️ Main menu" : "⬅️ В главное меню", "ui:home");
     await ctx.editMessageText(
-      `Команда пространства «${workspace.name}»:\n\n${lines.join("\n") || "Пока только вы."}`,
+      en ? `Team in «${workspace.name}»:\n\n${lines.join("\n") || "Just you so far."}` : `Команда пространства «${workspace.name}»:\n\n${lines.join("\n") || "Пока только вы."}`,
       { reply_markup: keyboard }
     );
   });
@@ -431,27 +434,29 @@ export function createControlBot(token: string): Bot {
   bot.callbackQuery("ui:invite", async (ctx) => {
     await ctx.answerCallbackQuery();
     const user = await upsertTelegramUser(ctx);
+    const en = user.interfaceLocale === "en";
     const { role } = await getActiveWorkspace(user);
     if (role !== "OWNER" && role !== "ADMIN") {
-      await ctx.reply("Приглашать участников могут только владелец или администратор.");
+      await ctx.reply(en ? "Only the owner or an administrator can invite members." : "Приглашать участников могут только владелец или администратор.");
       return;
     }
     const keyboard = new InlineKeyboard()
-      .text("Менеджер", "ui:invite:MANAGER")
-      .text("Наблюдатель", "ui:invite:VIEWER")
+      .text(en ? "Manager" : "Менеджер", "ui:invite:MANAGER")
+      .text(en ? "Viewer" : "Наблюдатель", "ui:invite:VIEWER")
       .row();
-    if (role === "OWNER") keyboard.text("Администратор", "ui:invite:ADMIN").row();
-    keyboard.text("Отмена", "ui:team");
-    await ctx.reply("Выберите роль нового участника:", { reply_markup: keyboard });
+    if (role === "OWNER") keyboard.text(en ? "Administrator" : "Администратор", "ui:invite:ADMIN").row();
+    keyboard.text(en ? "Cancel" : "Отмена", "ui:team");
+    await ctx.reply(en ? "Choose a role for the new member:" : "Выберите роль нового участника:", { reply_markup: keyboard });
   });
 
   bot.callbackQuery(/^ui:invite:(ADMIN|MANAGER|VIEWER)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     const requestedRole = ctx.match[1] as "ADMIN" | "MANAGER" | "VIEWER";
     const user = await upsertTelegramUser(ctx);
+    const en = user.interfaceLocale === "en";
     const { workspace, role: actorRole } = await getActiveWorkspace(user);
     if (!canInviteWorkspaceRole(actorRole, requestedRole)) {
-      await ctx.reply("У вас нет прав назначить эту роль.");
+      await ctx.reply(en ? "You do not have permission to assign this role." : "У вас нет прав назначить эту роль.");
       return;
     }
     const created = await createWorkspaceInvite({
@@ -462,8 +467,8 @@ export function createControlBot(token: string): Bot {
     const botInfo = await ctx.api.getMe();
     const inviteLink = `https://t.me/${botInfo.username}?start=join_${created.token}`;
     await ctx.reply(
-      `Приглашение в «${workspace.name}» создано. Роль: ${requestedRole.toLowerCase()}. Ссылка действует 7 дней и используется один раз:\n\n${inviteLink}`,
-      { reply_markup: new InlineKeyboard().text("К команде", "ui:team").row().text("В главное меню", "ui:home") }
+      en ? `Invitation to «${workspace.name}». Role: ${requestedRole.toLowerCase()}. This single-use link expires in 7 days:\n\n${inviteLink}` : `Приглашение в «${workspace.name}» создано. Роль: ${requestedRole.toLowerCase()}. Ссылка действует 7 дней и используется один раз:\n\n${inviteLink}`,
+      { reply_markup: new InlineKeyboard().text(en ? "Back to team" : "К команде", "ui:team").row().text(en ? "Main menu" : "В главное меню", "ui:home") }
     );
   });
 
@@ -474,7 +479,7 @@ export function createControlBot(token: string): Bot {
       user.interfaceLocale === "en" ? "SubPilot helps you manage projects, bots, subscriptions and payments.\n\nUse the menu buttons. The bot will prompt you whenever text input is needed." :
       "SubPilot — кабинет для управления проектами, ботами, подписками и платежами.\n\n" +
       "Используйте кнопки меню. Когда потребуется текст (например, название проекта), бот сам попросит его ввести.",
-      { reply_markup: backHomeKeyboard() }
+      { reply_markup: backHomeKeyboard(user.interfaceLocale) }
     );
   });
 
@@ -597,12 +602,12 @@ export function createControlBot(token: string): Bot {
       include: { workspace: true }
     });
     if (!membership) {
-      await ctx.reply("У вас больше нет доступа к этому пространству.");
+      await ctx.reply(user.interfaceLocale === "en" ? "You no longer have access to this workspace." : "У вас больше нет доступа к этому пространству.");
       return;
     }
     await prisma.user.update({ where: { id: user.id }, data: { activeWorkspaceId: workspaceId } });
-    await ctx.editMessageText(`Активное пространство: ${membership.workspace.name}\n\nВыберите действие:`, {
-      reply_markup: homeKeyboard()
+    await ctx.editMessageText(user.interfaceLocale === "en" ? `Active workspace: ${membership.workspace.name}\n\nChoose an action:` : `Активное пространство: ${membership.workspace.name}\n\nВыберите действие:`, {
+      reply_markup: homeKeyboard(user.interfaceLocale)
     });
   });
 
@@ -642,7 +647,7 @@ export function createControlBot(token: string): Bot {
     if (!projectId) return;
     const project = await canAccessProject(projectId, user.id, ["OWNER", "ADMIN", "MANAGER", "VIEWER"]);
     if (!project) {
-      await ctx.editMessageText(en ? "Project not found or access denied." : "Проект не найден или у вас нет доступа.", { reply_markup: backHomeKeyboard() });
+      await ctx.editMessageText(en ? "Project not found or access denied." : "Проект не найден или у вас нет доступа.", { reply_markup: backHomeKeyboard(user.interfaceLocale) });
       return;
     }
     const [botCount, chatCount, planCount] = await Promise.all([
@@ -1668,7 +1673,7 @@ export function createControlBot(token: string): Bot {
     );
     await ctx.editMessageText(
       lines.length ? (en ? `Recent payments for ${project.name}:\n\n${lines.join("\n\n")}` : `Последние платежи «${project.name}»:\n\n${lines.join("\n\n")}`) : (en ? "No payments yet." : "Платежей пока нет."),
-      { reply_markup: backHomeKeyboard() }
+      { reply_markup: backHomeKeyboard(user.interfaceLocale) }
     );
   });
 

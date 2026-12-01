@@ -48,9 +48,9 @@ const BILLING_STATUS_LABELS: Record<string, string> = {
   EXPIRED: "истёк"
 };
 
-function usageLabel(usage: number, limit: number | null): string {
-  if (limit === null) return `${usage} / без ограничений`;
-  if (limit === 0) return `${usage} / отключено (0)`;
+function usageLabel(usage: number, limit: number | null, en: boolean): string {
+  if (limit === null) return `${usage} / ${en ? "unlimited" : "без ограничений"}`;
+  if (limit === 0) return `${usage} / ${en ? "disabled (0)" : "отключено (0)"}`;
   return `${usage} / ${limit}`;
 }
 
@@ -166,24 +166,27 @@ export async function getWorkspaceBillingOverview(
 
 function quotaDisplay(
   usage: number,
-  decision: WorkspaceLimitDecision | undefined
+  decision: WorkspaceLimitDecision | undefined,
+  en: boolean
 ): string {
-  return decision ? usageLabel(usage, decision.limit) : String(usage);
+  return decision ? usageLabel(usage, decision.limit, en) : String(usage);
 }
 
 /** Formats a billing overview for the private control-bot workspace screen. */
 export function formatWorkspaceBillingOverview(
-  overview: WorkspaceBillingOverview
+  overview: WorkspaceBillingOverview,
+  locale: "ru" | "en" = "ru"
 ): string {
+  const en = locale === "en";
   const lines = [
-    `💳 Тариф пространства «${overview.workspaceName}»`,
+    `${en ? "💳 Workspace plan for" : "💳 Тариф пространства"} «${overview.workspaceName}»`,
     ""
   ];
 
   if (!overview.billing) {
     lines.push(
-      "Тариф платформы пока не назначен.",
-      "Текущее использование ресурсов отображается справочно; лимиты тарифа ещё не применяются.",
+      en ? "No platform plan has been assigned." : "Тариф платформы пока не назначен.",
+      en ? "Current usage is shown for reference. Plan limits do not apply yet." : "Текущее использование ресурсов отображается справочно; лимиты тарифа ещё не применяются.",
       ""
     );
   } else {
@@ -191,41 +194,41 @@ export function formatWorkspaceBillingOverview(
     const periodExpired = billing.currentPeriodEnd !== null && billing.currentPeriodEnd.getTime() <= Date.now();
     const effectiveStatus = periodExpired && ["ACTIVE", "TRIALING"].includes(billing.status) ? "EXPIRED" : billing.status;
     lines.push(
-      `План: ${billing.plan.title} (${billing.plan.code})`,
-      `Стоимость: ${billing.plan.price} ${billing.plan.currency} за ${billing.plan.billingPeriodDays} дн.`,
-      `Статус подписки: ${BILLING_STATUS_LABELS[effectiveStatus] ?? effectiveStatus.toLowerCase()}`
+      `${en ? "Plan:" : "План:"} ${billing.plan.title} (${billing.plan.code})`,
+      `${en ? "Price:" : "Стоимость:"} ${billing.plan.price} ${billing.plan.currency} ${en ? "per" : "за"} ${billing.plan.billingPeriodDays} ${en ? "days" : "дн."}`,
+      `${en ? "Subscription status" : "Статус подписки"}: ${en ? effectiveStatus.toLowerCase().replaceAll("_", " ") : BILLING_STATUS_LABELS[effectiveStatus] ?? effectiveStatus.toLowerCase()}`
     );
-    if (!billing.plan.isActive) lines.push("⚠️ План выключен в каталоге.");
+    if (!billing.plan.isActive) lines.push(en ? "⚠️ This plan is disabled in the catalogue." : "⚠️ План выключен в каталоге.");
     if (billing.currentPeriodEnd) {
       lines.push(
-        `Окончание периода: ${billing.currentPeriodEnd.toLocaleDateString("ru-RU", { timeZone: "UTC" })}`
+        `${en ? "Period ends" : "Окончание периода"}: ${billing.currentPeriodEnd.toLocaleDateString(en ? "en-GB" : "ru-RU", { timeZone: "UTC" })}`
       );
     }
     if (billing.configuration === "invalid") {
       lines.push(
         "",
-        "⚠️ Конфигурация лимитов тарифа некорректна. Показать лимиты невозможно; обратитесь к поддержке."
+        en ? "⚠️ Plan limits are misconfigured. Contact support for details." : "⚠️ Конфигурация лимитов тарифа некорректна. Показать лимиты невозможно; обратитесь к поддержке."
       );
     }
     lines.push("");
   }
 
   lines.push(
-    "Использование пространства:",
-    `• Проекты: ${quotaDisplay(overview.usage.projects, overview.usage.projectsDecision)}`,
-    `• Участники (включая владельца): ${quotaDisplay(overview.usage.members, overview.usage.membersDecision)}`,
+    en ? "Workspace usage:" : "Использование пространства:",
+    `${en ? "• Projects:" : "• Проекты:"} ${quotaDisplay(overview.usage.projects, overview.usage.projectsDecision, en)}`,
+    `${en ? "• Members (including the owner):" : "• Участники (включая владельца):"} ${quotaDisplay(overview.usage.members, overview.usage.membersDecision, en)}`,
     "",
-    "Использование по проектам:"
+    en ? "Usage by project:" : "Использование по проектам:"
   );
 
   if (overview.usage.projectUsage.length === 0) {
-    lines.push("• Активных проектов пока нет.");
+    lines.push(en ? "• No active projects yet." : "• Активных проектов пока нет.");
   } else {
     for (const project of overview.usage.projectUsage) {
       lines.push(
         `• ${project.name}`,
-        `  Тарифы авторов: ${quotaDisplay(project.plans, project.plansDecision)}`,
-        `  Активные площадки: ${quotaDisplay(project.connectedChats, project.connectedChatsDecision)}`
+        `${en ? "  Creator plans:" : "  Тарифы авторов:"} ${quotaDisplay(project.plans, project.plansDecision, en)}`,
+        `${en ? "  Connected chats:" : "  Активные площадки:"} ${quotaDisplay(project.connectedChats, project.connectedChatsDecision, en)}`
       );
     }
   }

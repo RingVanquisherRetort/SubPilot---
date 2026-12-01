@@ -59,7 +59,7 @@ test("shows the assigned plan and finite quota usage", () => {
     },
     billing: {
       status: "ACTIVE",
-      currentPeriodEnd: new Date("2026-12-01T00:00:00.000Z"),
+      currentPeriodEnd: new Date(Date.now() + 86_400_000),
       plan: {
         code: "studio",
         title: "Studio",
@@ -141,4 +141,21 @@ test("renders unlimited resources without using zero as an unlimited sentinel", 
   assert.match(result, /Участники \(включая владельца\): 4 \/ отключено \(0\)/);
   assert.match(result, /Тарифы авторов: 3 \/ без ограничений/);
   assert.match(result, /Активные площадки: 2 \/ отключено \(0\)/);
+});
+
+test("English billing preserves workspace and plan names and formats UTC dates", () => {
+  const result = formatWorkspaceBillingOverview(overview({
+    workspaceName: "Студия",
+    billing: {
+      status: "ACTIVE",
+      currentPeriodEnd: new Date("2020-04-03T23:59:59Z"),
+      plan: { code: "base", title: "Базовый", price: "99", currency: "RUB", billingPeriodDays: 30, isActive: false },
+      configuration: "invalid"
+    }
+  }), "en");
+  assert.match(result, /Workspace plan for «Студия»/);
+  assert.match(result, /Plan: Базовый/);
+  assert.match(result, /Period ends: 03\/04\/2020/);
+  assert.match(result, /Subscription status: expired/);
+  assert.match(result, /limits are misconfigured/);
 });
