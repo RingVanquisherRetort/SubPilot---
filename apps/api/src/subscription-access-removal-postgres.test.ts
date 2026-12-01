@@ -605,6 +605,53 @@ test("an entrant using another buyer's invite is checked against their own activ
   });
 });
 
+test("buyer language selection survives a new bot instance and localizes rejected checkout", {
+  skip: !process.env.DATABASE_URL
+}, async () => {
+  await withFixture(async ({ project, customer }) => {
+    const from = { id: Number(customer.telegramUserId), is_bot: false, first_name: "Buyer", language_code: "ru" };
+    const chat = { type: "private" as const, id: from.id, first_name: from.first_name };
+    const message = { chat, from, date: 1, message_id: 1, text: "/start",
+      entities: [{ type: "bot_command" as const, offset: 0, length: 6 }] };
+    const calls: Array<{ method: string; payload: string }> = [];
+    const server = createServer(async (req, res) => {
+      const method = req.url?.split("/").pop() ?? "";
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      calls.push({ method, payload: Buffer.concat(chunks).toString() });
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true, result: method === "getMe"
+        ? { id: 42, is_bot: true, first_name: "Test", username: "test_bot" } : true }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const apiRoot = `http://127.0.0.1:${address.port}`;
+    async function dispatch(update: Parameters<typeof handleProjectBotUpdate>[3]) {
+      const bot = new Bot("42:test", { client: { apiRoot } });
+      await handleProjectBotUpdate("42:test", project.id, "source", update, update.update_id, 0, bot);
+    }
+    try {
+      await dispatch({ update_id: 1, message });
+      assert.match(calls.at(-1)?.payload ?? "", /buyer:locale:en/);
+      await dispatch({ update_id: 2, callback_query: {
+        id: "cb", chat_instance: "private", from, message, data: "buyer:locale:en"
+      } });
+      await dispatch({ update_id: 3, message });
+      assert.match(calls.at(-1)?.payload ?? "", /Welcome!/);
+      await dispatch({ update_id: 4, pre_checkout_query: {
+        id: "checkout", from, currency: "XTR", total_amount: 1, invoice_payload: "unknown-order"
+      } });
+      assert.equal(calls.at(-1)?.method, "answerPreCheckoutQuery");
+      assert.match(calls.at(-1)?.payload ?? "", /invoice could not be verified/);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+});
+
 test("Stars pre-checkout rejects mixed legacy destinations and preserves existing grants", {
   skip: !process.env.DATABASE_URL
 }, async () => {

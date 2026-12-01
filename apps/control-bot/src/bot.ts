@@ -157,7 +157,7 @@ type PendingTextActionInput =
 
 type PendingTextAction = PendingTextActionInput & { expiresAt: number };
 
-function homeKeyboard(locale: string | null = null): InlineKeyboard {
+function homeKeyboard(locale: string | null): InlineKeyboard {
   const en = locale === "en";
   return new InlineKeyboard()
     .text(en ? "📁 My projects" : "📁 Мои проекты", "ui:projects")
@@ -614,29 +614,35 @@ export function createControlBot(token: string): Bot {
   bot.callbackQuery("ui:newproject", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!ctx.from) return;
+    const user = await upsertTelegramUser(ctx);
+    const en = user.interfaceLocale === "en";
     setPendingTextAction(ctx.from.id, { kind: "new_project" });
-    await ctx.reply("Напишите название нового проекта одним сообщением. Для отмены нажмите кнопку:", {
-      reply_markup: new InlineKeyboard().text("Отмена", "ui:cancel")
+    await ctx.reply(en ? "Send the new project name in one message." : "Напишите название нового проекта одним сообщением. Для отмены нажмите кнопку:", {
+      reply_markup: new InlineKeyboard().text(en ? "Cancel" : "Отмена", "ui:cancel")
     });
   });
 
   bot.callbackQuery("ui:newagency", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!ctx.from) return;
+    const user = await upsertTelegramUser(ctx);
+    const en = user.interfaceLocale === "en";
     setPendingTextAction(ctx.from.id, { kind: "new_agency" });
-    await ctx.reply("Напишите название агентства одним сообщением:", {
-      reply_markup: new InlineKeyboard().text("Отмена", "ui:cancel")
+    await ctx.reply(en ? "Send the agency name in one message." : "Напишите название агентства одним сообщением:", {
+      reply_markup: new InlineKeyboard().text(en ? "Cancel" : "Отмена", "ui:cancel")
     });
   });
 
   bot.callbackQuery("ui:cancel", async (ctx) => {
-    await ctx.answerCallbackQuery({ text: "Операция отменена." });
+    const user = await upsertTelegramUser(ctx);
+    const en = user.interfaceLocale === "en";
+    await ctx.answerCallbackQuery({ text: en ? "Cancelled." : "Операция отменена." });
     if (ctx.from) {
       pendingTextActions.delete(ctx.from.id);
       pendingBotConnections.delete(ctx.from.id);
       pendingPlatformProviderSecrets.delete(ctx.from.id);
     }
-    await ctx.reply("Возвращаемся в меню.", { reply_markup: homeKeyboard() });
+    await ctx.reply(en ? "Back to the main menu." : "Возвращаемся в меню.", { reply_markup: homeKeyboard(user.interfaceLocale) });
   });
 
   bot.callbackQuery(/^ui:project:(.+)$/, async (ctx) => {
@@ -4064,9 +4070,11 @@ export function createControlBot(token: string): Bot {
     const pendingAction = pendingTextActions.get(ctx.from.id);
     if (pendingAction) {
       pendingTextActions.delete(ctx.from.id);
+      const user = await upsertTelegramUser(ctx);
+      const en = user.interfaceLocale === "en";
       if (pendingAction.expiresAt <= Date.now()) {
-        await ctx.reply("Время ожидания ввода истекло. Запустите нужное действие заново.", {
-          reply_markup: homeKeyboard()
+        await ctx.reply(en ? "This request expired. Start the action again." : "Время ожидания ввода истекло. Запустите нужное действие заново.", {
+          reply_markup: homeKeyboard(user.interfaceLocale)
         });
         return;
       }
@@ -4074,17 +4082,16 @@ export function createControlBot(token: string): Bot {
 
       if (pendingAction.kind === "new_project") {
         if (input.length < 2 || input.length > 80) {
-          await ctx.reply("Название должно содержать от 2 до 80 символов. Нажмите «Новый проект» и попробуйте ещё раз.", {
-            reply_markup: homeKeyboard()
+          await ctx.reply(en ? "Use 2 to 80 characters. Select New project to try again." : "Название должно содержать от 2 до 80 символов. Нажмите «Новый проект» и попробуйте ещё раз.", {
+            reply_markup: homeKeyboard(user.interfaceLocale)
           });
           return;
         }
 
         try {
-          const user = await upsertTelegramUser(ctx);
           const { workspace, role } = await getActiveWorkspace(user);
           if (!MANAGER_ROLES.includes(role as typeof MANAGER_ROLES[number])) {
-            await ctx.reply("У вас нет прав создавать проекты в этом пространстве.", { reply_markup: homeKeyboard() });
+            await ctx.reply(en ? "You do not have permission to create projects in this workspace." : "У вас нет прав создавать проекты в этом пространстве.", { reply_markup: homeKeyboard(user.interfaceLocale) });
             return;
           }
           const slug = `${slugify(input)}-${randomUUID().slice(0, 6)}`;
@@ -4102,23 +4109,22 @@ export function createControlBot(token: string): Bot {
               }
             })
           );
-          await ctx.reply(`Проект «${project.name}» создан.`, {
-            reply_markup: new InlineKeyboard().text("Открыть проект", `ui:project:${project.id}`).row().text("В главное меню", "ui:home")
+          await ctx.reply(en ? `Project «${project.name}» created.` : `Проект «${project.name}» создан.`, {
+            reply_markup: new InlineKeyboard().text(en ? "Open project" : "Открыть проект", `ui:project:${project.id}`).row().text(en ? "Main menu" : "В главное меню", "ui:home")
           });
         } catch (error) {
           console.error("Button create project failed:", error instanceof Error ? error.name : "UnknownError");
-          await ctx.reply(formatWorkspaceQuotaError(error), { reply_markup: homeKeyboard() });
+          await ctx.reply(formatWorkspaceQuotaError(error, en), { reply_markup: homeKeyboard(user.interfaceLocale) });
         }
         return;
       }
 
       if (pendingAction.kind === "new_agency") {
         if (input.length < 2 || input.length > 80) {
-          await ctx.reply("Название агентства должно содержать от 2 до 80 символов.", { reply_markup: homeKeyboard() });
+          await ctx.reply(en ? "Use 2 to 80 characters for the agency name." : "Название агентства должно содержать от 2 до 80 символов.", { reply_markup: homeKeyboard(user.interfaceLocale) });
           return;
         }
         try {
-          const user = await upsertTelegramUser(ctx);
           const slug = `agency-${slugify(input)}-${randomUUID().slice(0, 6)}`;
           const workspace = await prisma.workspace.create({
             data: {
@@ -4130,12 +4136,12 @@ export function createControlBot(token: string): Bot {
             }
           });
           await prisma.user.update({ where: { id: user.id }, data: { activeWorkspaceId: workspace.id } });
-          await ctx.reply(`Агентство «${workspace.name}» создано и выбрано активным пространством.`, {
-            reply_markup: homeKeyboard()
+          await ctx.reply(en ? `Agency «${workspace.name}» is now your active workspace.` : `Агентство «${workspace.name}» создано и выбрано активным пространством.`, {
+            reply_markup: homeKeyboard(user.interfaceLocale)
           });
         } catch (error) {
           console.error("Button create agency failed:", error instanceof Error ? error.name : "UnknownError");
-          await ctx.reply("Не удалось создать агентство.", { reply_markup: homeKeyboard() });
+          await ctx.reply(en ? "Could not create the agency." : "Не удалось создать агентство.", { reply_markup: homeKeyboard(user.interfaceLocale) });
         }
         return;
       }
@@ -4156,16 +4162,15 @@ export function createControlBot(token: string): Bot {
             isRecurring
               ? "Для автопродления срок должен быть ровно 30 дней. Формат: Название | Цена | 30 | да."
               : "Формат: Название | Цена в Stars | Дней | Автопродление (да/нет, необязательно). Цена — 1–10 000 Stars, срок — 0–3650 дней.",
-            { reply_markup: new InlineKeyboard().text("Повторить", `ui:createplan:${pendingAction.projectId}`).row().text("В главное меню", "ui:home") }
+            { reply_markup: new InlineKeyboard().text("Повторить", `ui:createplan:${pendingAction.projectId}`).row().text(en ? "Main menu" : "В главное меню", "ui:home") }
           );
           return;
         }
 
         try {
-          const user = await upsertTelegramUser(ctx);
           const project = await canAccessProject(pendingAction.projectId, user.id, MANAGER_ROLES);
           if (!project) {
-            await ctx.reply("Проект не найден или у вас нет прав.", { reply_markup: homeKeyboard() });
+            await ctx.reply(en ? "Project not found or access denied." : "Проект не найден или у вас нет прав.", { reply_markup: homeKeyboard(user.interfaceLocale) });
             return;
           }
           const activeChats = await prisma.connectedChat.findMany({
@@ -4205,7 +4210,7 @@ export function createControlBot(token: string): Bot {
           );
         } catch (error) {
           console.error("Button create plan failed:", error instanceof Error ? error.name : "UnknownError");
-          await ctx.reply(formatWorkspaceQuotaError(error), { reply_markup: homeKeyboard() });
+          await ctx.reply(formatWorkspaceQuotaError(error, en), { reply_markup: homeKeyboard(user.interfaceLocale) });
         }
         return;
       }
@@ -4241,11 +4246,10 @@ export function createControlBot(token: string): Bot {
           return;
         }
         try {
-          const user = await upsertTelegramUser(ctx);
           const project = await canAccessProject(pendingAction.projectId, user.id, ADMIN_ROLES);
           if (!project) {
             await ctx.reply("Проект не найден или ваши права управления изменились.", {
-              reply_markup: new InlineKeyboard().text("В главное меню", "ui:home")
+              reply_markup: new InlineKeyboard().text(en ? "Main menu" : "В главное меню", "ui:home")
             });
             return;
           }
@@ -4330,16 +4334,15 @@ export function createControlBot(token: string): Bot {
           await ctx.reply("Формат: Название | Цена в Stars | Дней | Автопродление (да/нет, необязательно). Цена — 1–10 000 Stars, срок — 0–3650 дней.", {
             reply_markup: new InlineKeyboard()
               .text("Повторить", `p:e:${pendingAction.projectId}:${pendingAction.planId}`)
-              .row().text("В главное меню", "ui:home")
+              .row().text(en ? "Main menu" : "В главное меню", "ui:home")
           });
           return;
         }
 
         try {
-          const user = await upsertTelegramUser(ctx);
           const project = await canAccessProject(pendingAction.projectId, user.id, MANAGER_ROLES);
           if (!project) {
-            await ctx.reply("Проект не найден или у вас нет прав.", { reply_markup: homeKeyboard() });
+            await ctx.reply(en ? "Project not found or access denied." : "Проект не найден или у вас нет прав.", { reply_markup: homeKeyboard(user.interfaceLocale) });
             return;
           }
           const plan = await prisma.creatorPlan.findFirst({
@@ -4378,7 +4381,7 @@ export function createControlBot(token: string): Bot {
           );
         } catch (error) {
           console.error("Button edit plan failed:", error instanceof Error ? error.name : "UnknownError");
-          await ctx.reply("Не удалось изменить тариф.", { reply_markup: homeKeyboard() });
+          await ctx.reply(en ? "Could not update the plan." : "Не удалось изменить тариф.", { reply_markup: homeKeyboard(user.interfaceLocale) });
         }
         return;
       }

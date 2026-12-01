@@ -44,10 +44,21 @@ type TelegramUpdate = Parameters<Bot["handleUpdate"]>[0];
 const MAX_STARS_AMOUNT = 10_000;
 const INVITE_LIFETIME_SECONDS = 24 * 60 * 60;
 
-async function requirePrivateBuyerChat(ctx: Context): Promise<boolean> {
+async function savedBuyerLocale(projectId: string, ctx: Context): Promise<"ru" | "en" | null> {
+  if (!ctx.from) return null;
+  const customer = await prisma.projectCustomer.findUnique({
+    where: { projectId_telegramUserId: { projectId, telegramUserId: BigInt(ctx.from.id) } },
+    select: { interfaceLocale: true }
+  });
+  const locale = customer?.interfaceLocale;
+  return locale === "en" || locale === "ru" ? locale : null;
+}
+
+async function requirePrivateBuyerChat(projectId: string, ctx: Context): Promise<boolean> {
   if (ctx.chat?.type === "private") return true;
 
-  const message = "Откройте личный чат с этим ботом, чтобы просматривать тарифы и обращаться по вопросам оплаты.";
+  const en = (await savedBuyerLocale(projectId, ctx)) === "en";
+  const message = en ? "Open a private chat with this bot to view plans or get payment support." : "Откройте личный чат с этим ботом, чтобы просматривать тарифы и обращаться по вопросам оплаты.";
   if (ctx.callbackQuery) {
     await ctx.answerCallbackQuery({ text: message, show_alert: true }).catch(() => undefined);
   } else if (ctx.chat) {
@@ -73,16 +84,8 @@ async function createPurchaseInvoice(
   ctx: Context,
   planId: string
 ): Promise<void> {
-  if (!ctx.chat || ctx.chat.type !== "private" || !ctx.from) {
-    await ctx.reply("Покупка доступна только в личном чате с ботом проекта.");
-    return;
-  }
-
-  const localeCustomer = await prisma.projectCustomer.findUnique({
-    where: { projectId_telegramUserId: { projectId, telegramUserId: BigInt(ctx.from.id) } },
-    select: { interfaceLocale: true }
-  });
-  const en = localeCustomer?.interfaceLocale === "en";
+  if (!(await requirePrivateBuyerChat(projectId, ctx)) || !ctx.chat || !ctx.from) return;
+  const en = (await savedBuyerLocale(projectId, ctx)) === "en";
 
   const project = await prisma.project.findUnique({
     where: { id: projectId },
@@ -114,7 +117,7 @@ async function createPurchaseInvoice(
     telegramTpaRelated: true
   });
   if (!paymentEligibility.allowed) {
-    await ctx.reply("Оплата этого тарифа сейчас недоступна: " + paymentEligibility.message);
+    await ctx.reply(en ? "Payment for this plan is unavailable. Contact the project owner." : "Оплата этого тарифа сейчас недоступна: " + paymentEligibility.message);
     return;
   }
 
@@ -1218,7 +1221,8 @@ export async function processSuccessfulStarsPayment(
     Number(payment.amount.toString()) !== receipt.total_amount
   ) {
     console.error("Telegram Stars receipt did not match a pending SubPilot payment.");
-    await ctx.reply("Платёж получен, но заказ не удалось автоматически сопоставить. Обратитесь к владельцу проекта и сохраните квитанцию Telegram.");
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
+    await ctx.reply(en ? "Payment received, but we could not match it to an order. Keep your Telegram receipt and contact the project owner." : "Платёж получен, но заказ не удалось автоматически сопоставить. Обратитесь к владельцу проекта и сохраните квитанцию Telegram.");
     return;
   }
 
@@ -2088,8 +2092,8 @@ export async function handleProjectBotUpdate(
   });
 
   const showPlans = async (ctx: Context, edit = false): Promise<void> => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
-    const en = (await buyerLocale(ctx)) === "en";
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       select: { status: true }
@@ -2157,8 +2161,8 @@ export async function handleProjectBotUpdate(
     "При вопросах по оплате, ошибочной оплате или возврату используйте команду /paysupport.";
 
   const showPurchaseTerms = async (ctx: Context, planId: string): Promise<void> => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
-    const en = (await buyerLocale(ctx)) === "en";
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       select: { status: true }
@@ -2200,13 +2204,13 @@ export async function handleProjectBotUpdate(
   };
 
   projectBot.command("terms", async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
-    await ctx.reply((await buyerLocale(ctx)) === "en" ? "Digital access purchase terms. The project administrator is the seller and is responsible for project content. Buyers pay for the selected plan in Telegram Stars. Access is granted after Telegram confirms successful payment and lasts for the period specified in the plan. At the end of the paid period, access to linked channels and supergroups is removed unless the subscription is renewed. Review the plan description and project terms before paying. For payment questions, mistaken payments or refunds, use /paysupport." : purchaseTermsText);
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
+    await ctx.reply((await savedBuyerLocale(projectId, ctx)) === "en" ? "Digital access purchase terms. The project administrator is the seller and is responsible for project content. Buyers pay for the selected plan in Telegram Stars. Access is granted after Telegram confirms successful payment and lasts for the period specified in the plan. At the end of the paid period, access to linked channels and supergroups is removed unless the subscription is renewed. Review the plan description and project terms before paying. For payment questions, mistaken payments or refunds, use /paysupport." : purchaseTermsText);
   });
 
   projectBot.command("paysupport", async (ctx) => {
-    const en = (await buyerLocale(ctx)) === "en";
-    if (!(await requirePrivateBuyerChat(ctx))) return;
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       select: {
@@ -2235,7 +2239,7 @@ export async function handleProjectBotUpdate(
   });
 
   projectBot.command("access", async (ctx) => {
-    const en = (await buyerLocale(ctx)) === "en";
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
     if (!ctx.chat || ctx.chat.type !== "private" || !ctx.from) {
       await ctx.reply((en ? "Request links in a private chat with the project bot." : "Запросить ссылки можно только в личном чате с ботом проекта."));
       return;
@@ -2305,8 +2309,8 @@ export async function handleProjectBotUpdate(
   });
 
   const showBuyerSubscriptionSettings = async (ctx: Context): Promise<void> => {
-    if (!(await requirePrivateBuyerChat(ctx)) || !ctx.from) return;
-    const en = (await buyerLocale(ctx)) === "en";
+    if (!(await requirePrivateBuyerChat(projectId, ctx)) || !ctx.from) return;
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
 
     const customer = await prisma.projectCustomer.findUnique({
       where: {
@@ -2388,14 +2392,6 @@ export async function handleProjectBotUpdate(
     await showBuyerSubscriptionSettings(ctx);
   });
 
-  const buyerLocale = async (ctx: Context) => {
-    if (!ctx.from) return null;
-    const customer = await prisma.projectCustomer.findUnique({
-      where: { projectId_telegramUserId: { projectId, telegramUserId: BigInt(ctx.from.id) } },
-      select: { interfaceLocale: true }
-    });
-    return customer?.interfaceLocale === "en" ? "en" : customer?.interfaceLocale === "ru" ? "ru" : null;
-  };
   const buyerLanguageKeyboard = () => new InlineKeyboard()
     .text("🇷🇺 Русский", "buyer:locale:ru").row()
     .text("🇬🇧 English", "buyer:locale:en");
@@ -2411,8 +2407,8 @@ export async function handleProjectBotUpdate(
     });
   };
   projectBot.command("start", async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
-    const locale = await buyerLocale(ctx);
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
+    const locale = await savedBuyerLocale(projectId, ctx);
     if (!locale) {
       await ctx.reply("Выберите язык / Select your language", { reply_markup: buyerLanguageKeyboard() });
       return;
@@ -2420,12 +2416,12 @@ export async function handleProjectBotUpdate(
     await showBuyerHome(ctx, locale);
   });
   projectBot.callbackQuery("buyer:language", async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
     await ctx.answerCallbackQuery();
     await ctx.reply("Выберите язык / Select your language", { reply_markup: buyerLanguageKeyboard() });
   });
   projectBot.callbackQuery(/^buyer:locale:(ru|en)$/, async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx)) || !ctx.from) return;
+    if (!(await requirePrivateBuyerChat(projectId, ctx)) || !ctx.from) return;
     await ctx.answerCallbackQuery();
     const locale = ctx.match[1] === "en" ? "en" : "ru";
     await prisma.projectCustomer.upsert({
@@ -2450,20 +2446,20 @@ export async function handleProjectBotUpdate(
   });
 
   projectBot.callbackQuery("buyer:plans", async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
     await ctx.answerCallbackQuery();
     await showPlans(ctx, true);
   });
 
   projectBot.callbackQuery("buyer:subscription", async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
     await ctx.answerCallbackQuery();
     await showBuyerSubscriptionSettings(ctx);
   });
 
   projectBot.callbackQuery(/^star-sub:(cancel|resume):(.+)$/, async (ctx) => {
-    const en = (await buyerLocale(ctx)) === "en";
-    if (!(await requirePrivateBuyerChat(ctx)) || !ctx.from) return;
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
+    if (!(await requirePrivateBuyerChat(projectId, ctx)) || !ctx.from) return;
     await ctx.answerCallbackQuery();
 
     const action = ctx.match[1];
@@ -2505,8 +2501,8 @@ export async function handleProjectBotUpdate(
     }
   });
   projectBot.callbackQuery("buyer:help", async (ctx) => {
-    const en = (await buyerLocale(ctx)) === "en";
-    if (!(await requirePrivateBuyerChat(ctx))) return;
+    const en = (await savedBuyerLocale(projectId, ctx)) === "en";
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
     await ctx.answerCallbackQuery();
     await ctx.reply(
       (en ? "Choose a plan from the menu. Pay in Telegram Stars. After payment confirmation, the bot sends personal invite links. Each link is valid for 24 hours and intended for one member." : "Выберите тариф кнопкой в меню. Оплата проходит внутри Telegram в Stars. После подтверждения оплаты бот пришлёт персональные ссылки для вступления. Каждая ссылка действует 24 часа и рассчитана на одного участника."),
@@ -2515,7 +2511,7 @@ export async function handleProjectBotUpdate(
   });
 
   projectBot.callbackQuery(/^buyer:buy:(.+)$/, async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
     await ctx.answerCallbackQuery();
     const planId = ctx.match[1];
     if (!planId) return;
@@ -2523,7 +2519,7 @@ export async function handleProjectBotUpdate(
   });
 
   projectBot.callbackQuery(/^buyer:accept:(.+)$/, async (ctx) => {
-    if (!(await requirePrivateBuyerChat(ctx))) return;
+    if (!(await requirePrivateBuyerChat(projectId, ctx))) return;
     await ctx.answerCallbackQuery();
     const planId = ctx.match[1];
     if (!planId) return;
@@ -2532,25 +2528,28 @@ export async function handleProjectBotUpdate(
 
   projectBot.on("pre_checkout_query", async (ctx) => {
     let isValid = false;
+    let locale = ctx.preCheckoutQuery.from.language_code?.split(/[-_]/)[0]?.toLowerCase();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const timeout = new Promise<boolean>((resolve) => {
-        setTimeout(() => resolve(false), 7_000);
-      });
+      const validation = async () => {
+        if (await validatePreCheckout(ctx.preCheckoutQuery, projectId, projectBotId)) return true;
+        locale = (await savedBuyerLocale(projectId, ctx)) ?? locale;
+        return false;
+      };
       isValid = await Promise.race([
-        validatePreCheckout(ctx.preCheckoutQuery, projectId, projectBotId),
-        timeout
+        validation(),
+        new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 7_000); })
       ]);
     } catch (error) {
-      console.error(
-        "Could not validate Telegram Stars pre-checkout:",
-        error instanceof Error ? error.name : "UnknownError"
-      );
+      console.error("Could not validate Telegram Stars pre-checkout:",
+        error instanceof Error ? error.name : "UnknownError");
+    } finally {
+      clearTimeout(timer);
     }
-
-    await ctx.answerPreCheckoutQuery(
-      isValid,
-      isValid ? undefined : "Счёт не удалось подтвердить или он устарел. Создайте новую покупку."
-    );
+    const errorMessage = locale === "en"
+      ? "This invoice could not be verified or has expired. Check your purchases before trying again."
+      : "Счёт не удалось подтвердить или он устарел. Проверьте покупки перед повторной попыткой.";
+    await ctx.answerPreCheckoutQuery(isValid, isValid ? undefined : errorMessage);
   });
 
   projectBot.on("message:successful_payment", async (ctx) => {

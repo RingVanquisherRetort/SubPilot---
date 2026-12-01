@@ -107,7 +107,7 @@ export function isWorkspaceQuotaRestriction(error: unknown): boolean {
       /Подписка рабочего пространства|Тариф рабочего пространства|лимиты тарифа/.test(error.message));
 }
 
-export function formatWorkspaceQuotaError(error: unknown): string {
+export function formatWorkspaceQuotaError(error: unknown, en = false): string {
   if (error instanceof WorkspaceQuotaError) {
     const labels: Record<WorkspacePlanLimitKey, string> = {
       projects: "проектов",
@@ -115,10 +115,23 @@ export function formatWorkspaceQuotaError(error: unknown): string {
       plansPerProject: "тарифов автора в проекте",
       connectedChatsPerProject: "активных каналов и групп в проекте"
     };
+    if (en) {
+      const resources: Record<WorkspacePlanLimitKey, string> = {
+        projects: "projects", members: "members", plansPerProject: "plans in this project",
+        connectedChatsPerProject: "active channels and groups in this project"
+      };
+      return `Plan limit reached for ${resources[error.resource]}: ${error.currentUsage} of ${error.limit}. Upgrade the plan or free up capacity.`;
+    }
     return `Достигнут лимит тарифа: ${labels[error.resource]} — ${error.currentUsage} из ${error.limit}. Увеличьте тариф или освободите место.`;
   }
   if (error instanceof Error && /Подписка рабочего пространства|Тариф рабочего пространства|лимиты тарифа/.test(error.message)) {
+    if (en) {
+      if (error.message.includes("истекла")) return "The workspace subscription expired. Renew it to add resources.";
+      if (error.message.includes("не активна")) return "The workspace subscription is inactive. Resource management is restricted.";
+      if (error.message.includes("отключён")) return "The workspace plan is disabled. Contact the workspace owner.";
+      return "Could not verify plan limits. Contact support.";
+    }
     return error.message;
   }
-  return "Не удалось проверить лимит тарифа. Попробуйте ещё раз или обратитесь в поддержку.";
+  return en ? "Could not verify plan limits. Try again or contact support." : "Не удалось проверить лимит тарифа. Попробуйте ещё раз или обратитесь в поддержку.";
 }
